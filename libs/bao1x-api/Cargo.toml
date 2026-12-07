@@ -1,0 +1,42 @@
+[package]
+name = "bao1x-api"
+version = "0.1.4"
+edition = "2021"
+description = "Baochip-1x API Crate"
+license = "Apache-2.0"
+
+# Maintainer's note: changes to things like the size of the signature field or
+# offsets in memory will require a version bump and publish to crates.io, so that
+# it can be picked up by the xous-tools package, which is also published to
+# crates.io.
+
+[dependencies]
+xous = "0.9.71"
+xous-ipc = { version = "0.10.11", optional = true }
+xous-names = { package = "xous-api-names", version = "0.9.72", optional = true }
+num-derive = { version = "0.4.2", default-features = false }
+num-traits = { version = "0.2.14", default-features = false }
+rkyv = { version = "0.8.8", default-features = false, features = [
+    "std",
+    "alloc",
+], optional = true }
+bytemuck = { version = "1.24", features = ["derive"] }
+bitbybit = "1.4.0"
+arbitrary-int = "1.2"
+num_enum = { version = "0.5", default-features = false }
+
+[features]
+# testing flag that causes the PDDB to be small
+key-testing = []
+# When specified, the swap key is erased on transition to developer mode, causing the
+# contents of swap to be lost. This is normally not a helpful situation, especially if the
+# system is fully open source; however, applications that want to try and ship some "proprietary"
+# code in swap could activate this and gain a modicum of confidentiality on that. Note that this
+# is *not* the primary design intent of this key, so this is probably more an inconvenience to
+# a determined hacker than an actual barrier.
+erase-swap-on-dev = []
+
+std = ["derive-rkyv", "xous-names", "xous-ipc"]
+derive-rkyv = ["rkyv"]
+bio = []
+default = []

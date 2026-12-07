@@ -1,0 +1,149 @@
+//! Seed tests exercising the harness machinery and the basic file lifecycle.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+
+use crate::harness::{TmpDict, XorShift, check};
+
+fn read_back(path: &str) -> Vec<u8> {
+    let mut f = check!(File::open(path));
+    let mut buf = Vec::new();
+    check!(f.read_to_end(&mut buf));
+    buf
+}
+
+/// Create a file, write, read back, remove, and verify it is gone.
+pub fn create_write_read() {
+    let tmp = TmpDict::new("create_write_read");
+    let path = tmp.path("hello");
+    {
+        let mut f = check!(File::create(&path));
+        check!(f.write_all(b"hello pddb"));
+    }
+    assert_eq!(&read_back(&path)[..], b"hello pddb");
+    check!(fs::remove_file(&path));
+    assert!(File::open(&path).is_err(), "file was openable after remove_file");
+}
+
+/// `File::create` over an existing small-pool key must truncate: a shorter
+/// second write leaves exactly the new content.
+pub fn overwrite_shorter_small() {
+    let tmp = TmpDict::new("overwrite_shorter_small");
+    let path = tmp.path("small");
+    overwrite_shorter_inner(&path, 100);
+    check!(fs::remove_file(&path));
+}
+
+/// Same as overwrite_shorter_small, but the first write lands the key in the
+/// large pool (>= ~4 KiB), which takes a different truncate path in
+/// backend/dictionary.rs.
+pub fn overwrite_shorter_large() {
+    let tmp = TmpDict::new("overwrite_shorter_large");
+    let path = tmp.path("large");
+    overwrite_shorter_inner(&path, 8192);
+    check!(fs::remove_file(&path));
+}
+
+fn overwrite_shorter_inner(path: &str, first_len: usize) {
+    // Step logging (log::info is ignored by the sentinel parser) so a server
+    // crash can be pinned to the request that caused it.
+    let mut rng = XorShift::new(first_len as u32);
+    let mut first = vec![0u8; first_len];
+    rng.fill(&mut first);
+    {
+        log::info!("overwrite_shorter({}): first create", first_len);
+        let mut f = check!(File::create(path));
+        log::info!("overwrite_shorter({}): first write", first_len);
+        check!(f.write_all(&first));
+    }
+    log::info!("overwrite_shorter({}): first read_back", first_len);
+    assert_eq!(read_back(path), first, "first write did not read back intact");
+
+    // second write: 10 bytes, each guaranteed to differ from the old content
+    let second: Vec<u8> = first[..10].iter().map(|&b| !b).collect();
+    {
+        log::info!("overwrite_shorter({}): truncating re-create", first_len);
+        let mut f = check!(File::create(path)); // must truncate the existing key
+        log::info!("overwrite_shorter({}): second write", first_len);
+        check!(f.write_all(&second));
+    }
+    log::info!("overwrite_shorter({}): second read_back", first_len);
+    let readback = read_back(path);
+    assert_eq!(
+        readback.len(),
+        second.len(),
+        "expected exactly {} bytes after truncating overwrite, got {}",
+        second.len(),
+        readback.len()
+    );
+    assert_eq!(readback, second, "truncating overwrite did not read back intact");
+}
+
+/// SeekFrom::Current with a negative offset must rewind.
+pub fn seek_negative_current() {
+    let tmp = TmpDict::new("seek_negative_current");
+    let path = tmp.path("seek");
+    {
+        let mut f = check!(File::create(&path));
+        check!(f.write_all(b"0123456789"));
+    }
+    let mut f = check!(File::open(&path));
+    assert_eq!(check!(f.seek(SeekFrom::Start(10))), 10);
+    assert_eq!(check!(f.seek(SeekFrom::Current(-5))), 5);
+    let mut buf = Vec::new();
+    check!(f.read_to_end(&mut buf));
+    assert_eq!(&buf[..], b"56789");
+    drop(f);
+    check!(fs::remove_file(&path));
+}
+
+/// Closing one file must not affect other open handles in the same process.
+///
+/// B's I/O results are collected first and B is dropped before any assertion:
+/// a `File::drop` that panics on a failed close would otherwise run during
+/// unwind and abort the whole runner as a double panic.
+pub fn two_files_close_one() {
+    let tmp = TmpDict::new("two_files_close_one");
+    let path_a = tmp.path("a");
+    let path_b = tmp.path("b");
+    let a = check!(File::create(&path_a));
+    let mut b = check!(OpenOptions::new().read(true).write(true).create(true).open(&path_b));
+    drop(a);
+    let write_res = b.write_all(b"still alive");
+    let seek_res = b.seek(SeekFrom::Start(0));
+    let mut buf = Vec::new();
+    let read_res = b.read_to_end(&mut buf);
+    drop(b); // a panic here is caught like any other
+    check!(write_res);
+    assert_eq!(check!(seek_res), 0);
+    check!(read_res);
+    assert_eq!(&buf[..], b"still alive");
+    check!(fs::remove_file(&path_a));
+    check!(fs::remove_file(&path_b));
+}
+
+/// This theme's tests (aggregated by tests::all_tests).
+pub const TESTS: &[(&str, fn())] = &[
+    ("smoke::create_write_read", create_write_read as fn()),
+    ("smoke::overwrite_shorter_small", overwrite_shorter_small as fn()),
+    ("smoke::overwrite_shorter_large", overwrite_shorter_large as fn()),
+    ("smoke::seek_negative_current", seek_negative_current as fn()),
+    ("smoke::two_files_close_one", two_files_close_one as fn()),
+    ("smoke::create_new_existing", create_new_existing as fn()),
+];
+
+/// `create_new` on an existing path must fail. Don't assert the ErrorKind: the
+/// xous backend surfaces the collision as an internal DiskFull retcode that
+/// maps to ErrorKind::Other.
+pub fn create_new_existing() {
+    let tmp = TmpDict::new("create_new_existing");
+    let path = tmp.path("exists");
+    {
+        let mut f = check!(File::create(&path));
+        check!(f.write_all(b"x"));
+    }
+    assert_eq!(&read_back(&path)[..], b"x");
+    let r = OpenOptions::new().create_new(true).write(true).open(&path);
+    assert!(r.is_err(), "create_new on an existing path unexpectedly succeeded");
+    check!(fs::remove_file(&path));
+}

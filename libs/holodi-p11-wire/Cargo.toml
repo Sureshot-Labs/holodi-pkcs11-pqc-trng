@@ -1,0 +1,11 @@
+[package]
+name = "holodi-p11-wire"
+version = "0.1.0"
+edition = "2021"
+description = "Messages and HID framing between the Holodi PKCS #11 host library and the token"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1.11.0"

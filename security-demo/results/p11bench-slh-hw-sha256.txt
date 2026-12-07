@@ -1,0 +1,2 @@
+P11BENCH set=SLH-DSA-SHA2-128f runs=200 failures=0 keygen_ms=76 sig_bytes=17088 sign: mean_us=3346440 min_ms=3341 max_ms=3356 verify: mean_us=669452 min_ms=662 max_ms=677
+P11BENCH set=SLH-DSA-SHA2-128s runs=20 failures=0 keygen_ms=4545 sig_bytes=7856 sign: mean_us=35313950 min_ms=35308 max_ms=35320 verify: mean_us=298084 min_ms=293 max_ms=302

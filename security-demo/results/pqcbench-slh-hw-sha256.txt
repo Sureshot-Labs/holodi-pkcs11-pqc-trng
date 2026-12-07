@@ -1,0 +1,2 @@
+PQCBENCH set=SLH-DSA-SHA2-128f runs=1000 failures=0 keygen_ms=72 sig_bytes=17088 sign: mean_us=1660723 min_ms=1659 max_ms=1663 verify: mean_us=102206 min_ms=93 max_ms=109 sha256=hardware sha256_blocks=112934088
+PQCBENCH set=SLH-DSA-SHA2-128s runs=100 failures=0 keygen_ms=4538 sig_bytes=7856 sign: mean_us=34540060 min_ms=34538 max_ms=34541 verify: mean_us=35320 min_ms=32 max_ms=39 sha256=hardware sha256_blocks=222331897

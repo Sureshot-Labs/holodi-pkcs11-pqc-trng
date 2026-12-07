@@ -1,0 +1,5 @@
+P11BENCH set=ML-DSA-44 runs=1000 failures=0 keygen_ms=157 sig_bytes=2420 sign: mean_us=314148 min_ms=273 max_ms=577 verify: mean_us=142029 min_ms=141 max_ms=143
+P11BENCH set=ML-DSA-65 runs=1000 failures=0 keygen_ms=239 sig_bytes=3309 sign: mean_us=448850 min_ms=383 max_ms=807 verify: mean_us=202035 min_ms=201 max_ms=202
+P11BENCH set=ML-DSA-87 runs=1000 failures=0 keygen_ms=323 sig_bytes=4627 sign: mean_us=610313 min_ms=539 max_ms=1101 verify: mean_us=282170 min_ms=281 max_ms=318
+P11BENCH set=SLH-DSA-SHA2-128f runs=200 failures=0 keygen_ms=110 sig_bytes=17088 sign: mean_us=4127670 min_ms=4125 max_ms=4133 verify: mean_us=713311 min_ms=704 max_ms=722
+P11BENCH set=SLH-DSA-SHA2-128s runs=20 failures=0 keygen_ms=6658 sig_bytes=7856 sign: mean_us=51582344 min_ms=51579 max_ms=51587 verify: mean_us=313075 min_ms=310 max_ms=316

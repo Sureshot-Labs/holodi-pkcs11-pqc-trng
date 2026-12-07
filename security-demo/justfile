@@ -1,0 +1,109 @@
+# Holodi demo recipes. Run inside the dev shell: `nix develop`, or `nix develop -c just <recipe>`.
+
+module := justfile_directory() / "pkcs11/target/release/libholodi_pkcs11" + if os() == "macos" { ".dylib" } else { ".so" }
+p11 := "pkcs11-tool --module " + module
+tree := justfile_directory() / ".."
+images := tree / "target/riscv32imac-unknown-xous-elf/release"
+demo := "python3 " + justfile_directory() / "tools/demo.py"
+
+# List the recipes.
+default:
+    @just --list
+
+# Build the firmware images (loader, kernel, apps) with the token service.
+firmware:
+    cd {{ tree }} && cargo xtask dabao dabao-console --app-feature extra-cmds --app-feature p11-token \
+        --app-feature hw-sha256 \
+        --git-describe v0.1.0-0-g99bbfcc15 --git-rev 99bbfcc15320561f09a97e9ebb5e05a673ca3379
+
+# Write the three images in `dir` to the BAOCHIP drive of the board with USB serial `board`, in
+# order. `dir` defaults to the build output; `just flash <serial> ../release/demo` writes a
+# prebuilt set.
+flash board dir=images:
+    test -d /Volumes/BAOCHIP || { echo "no /Volumes/BAOCHIP: plug the board in (hold PROG if needed)"; exit 1; }
+    ioreg -p IOUSB -l -w0 | grep -q '"USB Serial Number" = "{{ board }}"' || { echo "board {{ board }} is not connected"; exit 1; }
+    for f in loader xous apps; do dd if={{ dir }}/$f.uf2 of=/Volumes/BAOCHIP/$f.uf2 bs=512 && sync || exit 1; done
+    @echo "flashed; now boot: press PROG, or type boot on the boot loader's console"
+
+# Build the PKCS #11 provider.
+build:
+    cd pkcs11 && cargo build --release
+
+# Format check, lints and tests of the provider.
+check:
+    cd pkcs11 && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test
+
+# Regenerate pkcs11/src/fnlist.rs from the cryptoki-sys bindings given as argument.
+fnlist bindings:
+    cd pkcs11 && python3 tools/gen_fnlist.py {{ bindings }} > src/fnlist.rs && cargo fmt
+
+# Library, slot and token description.
+p11-info: build
+    {{ p11 }} --show-info --list-slots
+
+# PKCS #11 interfaces and mechanisms the token offers.
+p11-mechanisms: build
+    {{ p11 }} --list-interfaces --list-mechanisms
+
+# Random bytes from the token, as hex.
+p11-random bytes="32": build
+    {{ p11 }} --generate-random {{ bytes }} | xxd
+
+# Generate a key pair on the token, e.g. `just p11-keygen ML-DSA-65 demo 01`.
+p11-keygen type label id: build
+    {{ p11 }} --keypairgen --key-type {{ type }} --label {{ label }} --id {{ id }}
+
+# List the keys on the token.
+p11-keys: build
+    {{ p11 }} --list-objects
+
+# Remove the key pair `id` from the token; type is privkey or pubkey, either removes both.
+p11-delete id type="privkey": build
+    {{ p11 }} --delete-object --type {{ type }} --id {{ id }}
+
+# Sign a file with the key `id`; mechanism is ML-DSA or SLH-DSA.
+p11-sign mechanism id message signature: build
+    {{ p11 }} --sign --mechanism {{ mechanism }} --id {{ id }} -i {{ message }} -o {{ signature }}
+
+# Verify a signature on the token with the public key `id`.
+p11-verify mechanism id message signature: build
+    {{ p11 }} --verify --mechanism {{ mechanism }} --id {{ id }} -i {{ message }} --signature-file {{ signature }}
+
+# The whole scripted demo: TRNG, ML-DSA and SLH-DSA on the chip, PKCS #11 token. `port` is the
+# Xous console port; empty means the only connected board (or the variable HOLODI_PORT).
+demo port="": build
+    {{ demo }} all --port "{{ port }}" --module {{ module }}
+
+# Time sign and verify through the PKCS #11 calls (USB included) over `runs` runs.
+p11-bench set="65" runs="1000":
+    cd pkcs11 && cargo run -q --release --example p11bench -- {{ set }} {{ runs }}
+
+# Demo part: TRNG health statistics, a short raw capture, the recorded SP 800-90B results.
+demo-trng port="":
+    {{ demo }} trng --port "{{ port }}"
+
+# Demo part: ML-DSA-65 and SLH-DSA-SHA2-128f signing and verifying on the chip, with timing.
+demo-pqc port="":
+    {{ demo }} pqc --port "{{ port }}"
+
+# Demo part: PKCS #11 token with pkcs11-tool, signatures checked again with OpenSSL.
+demo-p11: build
+    {{ demo }} p11 --module {{ module }}
+
+# Capture 1 MiB of raw TRNG samples and run NIST's ea_non_iid (built separately) on them.
+trng-assess ea_non_iid=(justfile_directory() / "tools/nist-90b/cpp/ea_non_iid") port="":
+    {{ demo }} trng-assess --port "{{ port }}" --ea-non-iid {{ ea_non_iid }}
+
+# Lint and format check of the Python scripts, and their tests.
+check-py:
+    uvx ruff check trng tools && uvx ruff format --check trng tools
+    uvx pytest -q trng tools
+
+# Download the NIST ACVP vectors (about 80 MB) at the pinned commit and check their hashes.
+acvp-fetch:
+    tools/acvp/fetch.sh
+
+# Replay the ACVP vectors on a token whose firmware has the test-only `p11-kat` feature;
+# `set` limits the run to one parameter set, e.g. ML-DSA-65.
+acvp set="":
+    cd pkcs11 && cargo run --release --example acvp -- ../tools/acvp {{ set }}

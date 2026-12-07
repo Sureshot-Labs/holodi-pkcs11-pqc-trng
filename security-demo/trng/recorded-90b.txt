@@ -1,0 +1,25 @@
+RECORDED RESULTS (measured on 2026-12-05, not recomputed now). Source: results/, docs/report.md
+One board, one capture, room temperature, USB power. Our own measurement, not a validation.
+
+Tool: usnistgov/SP800-90B_EntropyAssessment at commit 87c104d, 8-bit samples.
+
+Sequential data: 1,048,576 raw samples (captured in 90 s, CRC-32 matched the chip's)
+  ea_non_iid   H_original 6.655556   H_bitstring 0.888372
+               min(H_original, 8 X H_bitstring) = 6.655556 bits of min-entropy per 8-bit sample
+  ea_iid       chi-square independence p = 0.670153, goodness of fit p = 0.693692: passed
+               longest repeated substring 4: passed; all 19 permutation tests passed
+               min(H_original, 8 X H_bitstring) = 7.885641 bits per 8-bit sample
+  For scale: ea_non_iid on NIST's bundled truerand_8bit.bin gives 7.233861.
+
+Restart data: 1000 restarts x 1000 samples (supply switched off for 2 s, all 1000 rows differ)
+  ea_restart -n (H_I 6.655556)   X_max 15, X_cutoff 30: sanity check passed
+                                 H_r 7.718814, H_c 7.522373: validation test passed
+                                 min(H_r, H_c, H_I) = 6.655556
+  ea_restart -i (H_I 7.885641)   X_max 15, X_cutoff 20: sanity check passed
+                                 validation test passed; min(H_r, H_c, H_I) = 7.885641
+
+Both figures stand: 6.66 bits per byte on the non-IID track, 7.89 if the IID claim is accepted.
+An IID claim also needs a design argument, which is not written.
+
+Full procedure, so that it can be repeated: README.md, section "Repeating the SP 800-90B
+assessment". `just trng-assess` repeats the sequential part live (about 2 minutes).
