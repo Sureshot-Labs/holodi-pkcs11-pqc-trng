@@ -1,7 +1,7 @@
-# Holodi: PKCS #11 v3.2, ML-DSA / SLH-DSA and TRNG on the Baochip-1x
+# HoloDi: PKCS #11 v3.2, ML-DSA / SLH-DSA and TRNG on the Baochip-1x
 
-Holodi is a security module built on the Baochip-1x chip (Dabao board, Xous OS). This repository
-holds a working demonstration of three things on one Dabao board, with everything needed to run
+HoloDi is a productisation of the Baochip-1x chip (Dabao board, Xous OS). This repository
+holds a working demonstration of three things on one development board, with everything needed to run
 it and to test it yourself:
 
 1. **A PKCS #11 token.** A host library (`libholodi_pkcs11`) implements 32 functions of the
@@ -13,9 +13,8 @@ it and to test it yourself:
 3. **The chip's TRNG**: raw output read out with a CRC check, and its entropy assessed with
    NIST's SP 800-90B tool.
 
-It is a proof of concept, not a product: there is no PIN, keys are stored on the chip without
-protection, and none of the results is a validation.
-[Limits](security-demo/README.md#limits) lists what is not done.
+Limitations: there is no PIN, keys are stored on the chip without
+protection. [Limits](security-demo/README.md#limits) lists what is not done.
 
 This file is the guide: follow it from top to bottom. The reference, with the expected output of
 every step, the measured figures and the limits, is
@@ -41,7 +40,7 @@ the changes for this demo. Xous keeps its own licences (`LICENSE`, `LICENSES/`).
 
 ## What you need
 
-- one Dabao board (Baochip-1x) in developer mode, and a USB-C data cable;
+- one development board (Baochip-1x) in developer mode, and a USB-C data cable;
 - macOS on Apple silicon: the only host we tested with a board. On Linux the host side builds and
   passes its tests in a container; it has not been run against a board;
 - [Nix](https://nixos.org/download/) with flakes enabled. Nothing else is installed and no
