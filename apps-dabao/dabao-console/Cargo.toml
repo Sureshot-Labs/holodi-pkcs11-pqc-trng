@@ -34,7 +34,7 @@ keystore = { path = "../../services/keystore", features = ["board-dabao"] }
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 crc32fast = "1.5.0"
 holodi-p11-wire = { path = "../../libs/holodi-p11-wire" }
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
+fips204 = { path = "../../libs/fips204", default-features = false, features = ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87"] }
 slh-dsa = { path = "../../bao1x-boot/slh-dsa-bao1x", features = ["ext-sha256"] }
 susres = { package = "xous-api-susres", path = "../../api/xous-api-susres" }
 
@@ -58,7 +58,7 @@ p11-token = []
 # SLH-DSA's SHA-256 on the chip's hash engine (SCE COMBOHASH) instead of in software
 hw-sha256 = ["p11-token"]
 # test builds only: lets a host replay NIST ACVP vectors by supplying seeds and private keys
-p11-kat = ["p11-token"]
+p11-kat = ["p11-token", "fips204/acvp-internal"]
 aestests = ["aes"]
 
 default = []

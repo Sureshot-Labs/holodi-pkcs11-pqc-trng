@@ -1,0 +1,28 @@
+[package]
+name = "fips204"
+description = """
+FIPS 204 (ML-DSA) in Rust. Copy of the crates.io release 0.5.2 with one line changed so that it
+builds for the Xous target; see README.md.
+"""
+version = "0.5.2"
+edition = "2021"
+rust-version = "1.85"
+authors = ["Eric Schorn <eschorn@integritychain.com>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/integritychain/fips204"
+readme = "README.md"
+publish = false
+
+[features]
+acvp-internal = []
+default = ["default-rng", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"]
+default-rng = ["rand_core/getrandom"]
+dudect = []
+ml-dsa-44 = []
+ml-dsa-65 = []
+ml-dsa-87 = []
+
+[dependencies]
+rand_core = { version = "0.6.4", default-features = false }
+sha3 = { version = "0.10.9", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.6.0", default-features = false, features = ["zeroize_derive"] }

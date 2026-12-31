@@ -27,9 +27,9 @@ time and the rest, which is USB transfer and host.
 
 | Parameter set | Runs | Failures | Sign mean | Sign min / max | Verify mean | Sign: chip / USB |
 |---|--:|--:|--:|--:|--:|--:|
-| ML-DSA-44 | 1000 | 0 | 314.1 ms | 273 / 577 ms | 142.0 ms | 24% / 76% |
-| ML-DSA-65 | 1000 | 0 | 448.9 ms | 383 / 807 ms | 202.0 ms | 26% / 74% |
-| ML-DSA-87 | 1000 | 0 | 610.3 ms | 539 / 1101 ms | 282.2 ms | 26% / 74% |
+| ML-DSA-44 | 1000 | 0 | 292.8 ms | 259 / 587 ms | 140.0 ms | 18% / 82% |
+| ML-DSA-65 | 1000 | 0 | 411.4 ms | 361 / 741 ms | 202.1 ms | 20% / 80% |
+| ML-DSA-87 | 1000 | 0 | 557.7 ms | 507 / 1001 ms | 282.1 ms | 18% / 82% |
 | SLH-DSA-SHA2-128f | 200 | 0 | 3346.4 ms | 3341 / 3356 ms | 669.5 ms | 50% / 50% |
 | SLH-DSA-SHA2-128s | 20 | 0 | 35314.0 ms | 35308 / 35320 ms | 298.1 ms | 98% / 2% |
 
@@ -48,7 +48,8 @@ while the previous one is still waiting.
 
 ## 2. ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) on the chip
 
-ML-DSA runs in software on the chip's CPU (RV32, 350 MHz). SLH-DSA computes its SHA-256
+ML-DSA runs in software on the chip's CPU (RV32, 350 MHz), with the `fips204` library, release
+0.5.2. SLH-DSA computes its SHA-256
 compression function on the chip's hardware hash engine; the rest of SLH-DSA, the hash state and
 the keys stay in software. Per run the chip signs a fresh 32-byte random message, hedged, with an
 empty context, and verifies the signature. Times are the chip's own, with 1 ms timer resolution,
@@ -56,16 +57,19 @@ and exclude USB.
 
 | Parameter set | Runs | Failures | Sign mean | Sign min / max | Verify mean | Key gen. | Signature |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| ML-DSA-44 | 1000 | 0 | 74.8 ms | 36 / 362 ms | 16.0 ms | 27 ms | 2420 B |
-| ML-DSA-65 | 1000 | 0 | 118.7 ms | 55 / 512 ms | 26.3 ms | 43 ms | 3309 B |
-| ML-DSA-87 | 1000 | 0 | 156.5 ms | 84 / 668 ms | 43.2 ms | 69 ms | 4627 B |
+| ML-DSA-44 | 1000 | 0 | 52.2 ms | 21 / 262 ms | 15.7 ms | 20 ms | 2420 B |
+| ML-DSA-65 | 1000 | 0 | 82.7 ms | 32 / 399 ms | 25.8 ms | 34 ms | 3309 B |
+| ML-DSA-87 | 1000 | 0 | 101.2 ms | 53 / 475 ms | 43.2 ms | 53 ms | 4627 B |
 | SLH-DSA-SHA2-128f | 1000 | 0 | 1660.7 ms | 1659 / 1663 ms | 102.2 ms | 72 ms | 17088 B |
 | SLH-DSA-SHA2-128s | 100 | 0 | 34540.1 ms | 34538 / 34541 ms | 35.3 ms | 4538 ms | 7856 B |
 
 ML-DSA signing time varies by design: the algorithm repeats its signing loop until a candidate
 passes its checks.
 
-The SLH-DSA rows, here and in section 1, were measured on a second board of the same type with
+The ML-DSA rows, here and in section 1, were measured on 2026-12-24 on one board. The token keeps
+each ML-DSA private key expanded in RAM, so signing does not expand it from its seed again.
+
+The SLH-DSA rows, here and in section 1, were measured earlier, on a board of the same type, with
 SHA-256 on the hash engine; 112.9 million SHA-256 blocks went through it in the 1000 runs of
 SLH-DSA-SHA2-128f. With SHA-256 in software the two sets signed in 2441.0 ms and 50808.6 ms. The
 hash engine shortens signing; it does not protect keys.

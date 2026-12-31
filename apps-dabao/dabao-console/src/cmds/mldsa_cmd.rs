@@ -3,24 +3,16 @@ use std::time::Instant;
 
 use String;
 use bao1x_hal_service::trng::Trng;
-use ml_dsa::{
-    B32, EncodedSignature, EncodedVerifyingKey, MlDsa44, MlDsa65, MlDsa87, Signature, SigningKey,
-    VerifyingKey,
-};
+use fips204::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
 
 use crate::{CommonEnv, ShellCmdApi};
 
 /// Bytes printed per `ML` line of a signature dump.
 const LINE_BYTES: usize = 32;
-/// Stack of the thread that runs ML-DSA; the crate's own stack test uses this size for all
-/// three parameter sets when its `alloc` feature moves the large values to the heap.
-const WORKER_STACK: usize = 512 * 1024;
+/// Stack of the thread that runs ML-DSA: the library keeps keys and signatures on the stack.
+const WORKER_STACK: usize = crate::pqc::STACK;
 /// Length of the key seed and of the per-signature randomness `rnd`, in bytes.
 const SEED_BYTES: usize = 32;
-/// FIPS 204 algorithm 2 prefix of the signed message for the pure variant with an empty context
-/// string: domain separator 0, context length 0.
-const EMPTY_CONTEXT_PREFIX: [u8; 2] = [0, 0];
-
 /// The FIPS 204 parameter sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Set {
@@ -47,20 +39,20 @@ impl Set {
     }
 }
 
-/// Runs `$body` with `$P` bound to the parameter-set type of `$set`.
+/// Runs `$body` with `$m` bound to the `fips204` module of `$set`.
 macro_rules! with_set {
-    ($set:expr, $P:ident => $body:expr) => {
+    ($set:expr, $m:ident => $body:expr) => {
         match $set {
             Set::MlDsa44 => {
-                type $P = MlDsa44;
+                use fips204::ml_dsa_44 as $m;
                 $body
             }
             Set::MlDsa65 => {
-                type $P = MlDsa65;
+                use fips204::ml_dsa_65 as $m;
                 $body
             }
             Set::MlDsa87 => {
-                type $P = MlDsa87;
+                use fips204::ml_dsa_87 as $m;
                 $body
             }
         }
@@ -78,37 +70,36 @@ struct KeyPair {
 /// ML-DSA.KeyGen_internal (FIPS 204 algorithm 6) from a seed. Returns the key pair and the
 /// milliseconds the operation took.
 fn keygen(set: Set, seed: [u8; SEED_BYTES]) -> (KeyPair, u128) {
-    with_set!(set, P => {
+    with_set!(set, m => {
         let start = Instant::now();
-        let sk = SigningKey::<P>::from_seed(&B32::from(seed));
-        let pk = sk.expanded_key().verifying_key().encode().to_vec();
+        let (pk, _sk) = m::KG::keygen_from_seed(&seed);
+        let pk = pk.into_bytes().to_vec();
         (KeyPair { set, seed, pk }, start.elapsed().as_millis())
     })
 }
 
 /// ML-DSA.Sign (FIPS 204 algorithm 2), hedged variant with fresh `rnd` and an empty context
-/// string. Returns the encoded signature and the milliseconds signing took, key expansion
-/// excluded.
+/// string. Returns the encoded signature (empty if signing failed) and the milliseconds signing
+/// took, key expansion excluded.
 fn sign(key: &KeyPair, msg: &[u8], rnd: [u8; SEED_BYTES]) -> (Vec<u8>, u128) {
-    with_set!(key.set, P => {
-        let sk = SigningKey::<P>::from_seed(&B32::from(key.seed));
+    with_set!(key.set, m => {
+        let (_pk, sk) = m::KG::keygen_from_seed(&key.seed);
         let start = Instant::now();
-        let sig = sk.expanded_key().sign_internal(&[&EMPTY_CONTEXT_PREFIX, msg], &B32::from(rnd));
+        let sig = sk.try_sign_with_seed(&rnd, msg, &[]);
         let ms = start.elapsed().as_millis();
-        (sig.encode().to_vec(), ms)
+        (sig.map(Vec::from).unwrap_or_default(), ms)
     })
 }
 
 /// ML-DSA.Verify (FIPS 204 algorithm 3) with an empty context string. Returns the verdict and
 /// the milliseconds verification took, key decoding excluded.
 fn verify(key: &KeyPair, msg: &[u8], sig: &[u8]) -> (bool, u128) {
-    with_set!(key.set, P => {
-        let Ok(pk) = EncodedVerifyingKey::<P>::try_from(key.pk.as_slice()) else { return (false, 0) };
-        let Ok(sig) = EncodedSignature::<P>::try_from(sig) else { return (false, 0) };
-        let pk = VerifyingKey::<P>::decode(&pk);
-        let Some(sig) = Signature::<P>::decode(&sig) else { return (false, 0) };
+    with_set!(key.set, m => {
+        let Ok(pk) = <[u8; m::PK_LEN]>::try_from(key.pk.as_slice()) else { return (false, 0) };
+        let Ok(sig) = <[u8; m::SIG_LEN]>::try_from(sig) else { return (false, 0) };
+        let Ok(pk) = m::PublicKey::try_from_bytes(pk) else { return (false, 0) };
         let start = Instant::now();
-        let valid = pk.verify_with_context(msg, &[], &sig);
+        let valid = pk.verify(msg, &sig, &[]);
         (valid, start.elapsed().as_millis())
     })
 }

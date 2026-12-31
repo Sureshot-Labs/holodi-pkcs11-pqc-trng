@@ -32,6 +32,7 @@ every step, the measured figures and the limits, is
 | `security-demo/docs/report.md` | short report of what was measured |
 | `apps-dabao/dabao-console/` | chip side: console commands, token service, key storage, hash-engine driver |
 | `libs/holodi-p11-wire/` | message format shared by the provider and the chip |
+| `libs/fips204/` | ML-DSA implementation: the `fips204` crate, release 0.5.2, with one line changed so that it builds for this target |
 | `bao1x-boot/slh-dsa-bao1x/` | SLH-DSA implementation, with the replaceable SHA-256 (`ext-sha256`) |
 | everything else | the Xous operating system tree this firmware is built from ([README-xous.md](README-xous.md)) |
 

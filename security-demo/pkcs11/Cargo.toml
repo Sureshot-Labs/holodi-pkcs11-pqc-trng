@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 cryptoki-sys = "=0.5.0"
-fips204 = "=0.5.0"
+fips204 = "=0.5.2"
 fips205 = "=0.5.0"
 hidapi = "=2.6.7"
 holodi-p11-wire = { version = "0.1.0", path = "../../libs/holodi-p11-wire" }

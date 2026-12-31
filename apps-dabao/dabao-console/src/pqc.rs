@@ -1,8 +1,9 @@
 //! ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) in software, with context strings, for the token
 //! service. Callers run these on a thread with at least [`STACK`] bytes of stack.
 
+use fips204::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
+use fips204::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use holodi_p11_wire::Algorithm;
-use ml_dsa::{B32, EncodedSignature, EncodedVerifyingKey, MlDsa44, MlDsa65, MlDsa87};
 use slh_dsa::{Sha2_128f, Sha2_128s};
 
 /// Stack the SLH-DSA code needs: it keeps whole signatures and their trees on the stack.
@@ -11,29 +12,45 @@ pub const STACK: usize = 1024 * 1024;
 pub const KEYGEN_ENTROPY: usize = 48;
 /// Random bytes one hedged signature consumes.
 pub const SIGN_ENTROPY: usize = 32;
+/// Length of the ML-DSA key seed (xi in FIPS 204).
+const ML_SEED: usize = 32;
 /// Seed and randomizer length of the 128-bit SLH-DSA sets.
 const SLH_N: usize = 16;
 
-/// A private key. For ML-DSA it is the 32-byte seed the key expands from; for SLH-DSA the
-/// FIPS 205 private key encoding.
+/// An ML-DSA private key in the form signing uses, expanded from its seed.
+enum MlDsaKey {
+    MlDsa44(Box<ml_dsa_44::PrivateKey>),
+    MlDsa65(Box<ml_dsa_65::PrivateKey>),
+    MlDsa87(Box<ml_dsa_87::PrivateKey>),
+}
+
+/// A private key. For ML-DSA `bytes` is the 32-byte seed, the only form that is stored, and
+/// `ml_dsa` the key expanded from it, kept so that signing does not expand it again; for
+/// SLH-DSA `bytes` is the FIPS 205 private key encoding.
 pub struct PrivateKey {
     algorithm: Algorithm,
     bytes: Vec<u8>,
+    ml_dsa: Option<MlDsaKey>,
 }
 
-macro_rules! ml_dsa {
-    ($algorithm:expr, $P:ident => $ml:expr, $Q:ident => $slh:expr) => {
+/// Runs `$ml` with `$m` bound to the `fips204` module of an ML-DSA set and `$wrap` to the
+/// [`MlDsaKey`] variant of that set, or `$slh` with `$Q` bound to the SLH-DSA set.
+macro_rules! per_set {
+    ($algorithm:expr, ($m:ident, $wrap:ident) => $ml:expr, $Q:ident => $slh:expr) => {
         match $algorithm {
             Algorithm::MlDsa44 => {
-                type $P = MlDsa44;
+                #[allow(unused_imports)]
+                use {MlDsaKey::MlDsa44 as $wrap, fips204::ml_dsa_44 as $m};
                 $ml
             }
             Algorithm::MlDsa65 => {
-                type $P = MlDsa65;
+                #[allow(unused_imports)]
+                use {MlDsaKey::MlDsa65 as $wrap, fips204::ml_dsa_65 as $m};
                 $ml
             }
             Algorithm::MlDsa87 => {
-                type $P = MlDsa87;
+                #[allow(unused_imports)]
+                use {MlDsaKey::MlDsa87 as $wrap, fips204::ml_dsa_87 as $m};
                 $ml
             }
             Algorithm::SlhDsaSha2_128s => {
@@ -51,19 +68,19 @@ macro_rules! ml_dsa {
 /// Generates a key pair from fresh random bytes; returns the private key and the encoded
 /// public key.
 pub fn generate(algorithm: Algorithm, entropy: &[u8; KEYGEN_ENTROPY]) -> (PrivateKey, Vec<u8>) {
-    ml_dsa!(algorithm,
-        P => {
-            let seed = &entropy[..32];
-            let key = ml_dsa::SigningKey::<P>::from_seed(&B32::try_from(seed).expect("32 bytes"));
-            let public = key.expanded_key().verifying_key().encode().to_vec();
-            (PrivateKey { algorithm, bytes: seed.to_vec() }, public)
+    per_set!(algorithm,
+        (m, wrap) => {
+            let seed: [u8; ML_SEED] = core::array::from_fn(|index| entropy[index]);
+            let (public, private) = m::KG::keygen_from_seed(&seed);
+            let key = PrivateKey { algorithm, bytes: seed.to_vec(), ml_dsa: Some(wrap(Box::new(private))) };
+            (key, public.into_bytes().to_vec())
         },
         Q => {
             let (sk_seed, rest) = entropy.split_at(SLH_N);
             let (sk_prf, pk_seed) = rest.split_at(SLH_N);
             let key = slh_dsa::SigningKey::<Q>::slh_keygen_internal(sk_seed, sk_prf, &pk_seed[..SLH_N]);
             let public: &slh_dsa::VerifyingKey<Q> = key.as_ref();
-            (PrivateKey { algorithm, bytes: key.to_vec() }, public.to_vec())
+            (PrivateKey { algorithm, bytes: key.to_vec(), ml_dsa: None }, public.to_vec())
         }
     )
 }
@@ -76,18 +93,19 @@ impl PrivateKey {
 /// Rebuilds a key pair from [`PrivateKey::bytes`]; returns the private key and the encoded
 /// public key, or `None` when the bytes are not a private key of `algorithm`.
 pub fn restore(algorithm: Algorithm, bytes: &[u8]) -> Option<(PrivateKey, Vec<u8>)> {
-    let public = ml_dsa!(algorithm,
-        P => {
-            let key = ml_dsa::SigningKey::<P>::from_seed(&B32::try_from(bytes).ok()?);
-            key.expanded_key().verifying_key().encode().to_vec()
+    per_set!(algorithm,
+        (m, wrap) => {
+            let seed = <[u8; ML_SEED]>::try_from(bytes).ok()?;
+            let (public, private) = m::KG::keygen_from_seed(&seed);
+            let key = PrivateKey { algorithm, bytes: bytes.to_vec(), ml_dsa: Some(wrap(Box::new(private))) };
+            Some((key, public.into_bytes().to_vec()))
         },
         Q => {
             let key = slh_dsa::SigningKey::<Q>::try_from(bytes).ok()?;
             let public: &slh_dsa::VerifyingKey<Q> = key.as_ref();
-            public.to_vec()
+            Some((PrivateKey { algorithm, bytes: bytes.to_vec(), ml_dsa: None }, public.to_vec()))
         }
-    );
-    Some((PrivateKey { algorithm, bytes: bytes.to_vec() }, public))
+    )
 }
 
 /// Signs `message` under `context` (at most 255 bytes). `entropy` makes the signature hedged;
@@ -98,18 +116,20 @@ pub fn sign(
     context: &[u8],
     entropy: Option<&[u8; SIGN_ENTROPY]>,
 ) -> Option<Vec<u8>> {
-    let context_len = u8::try_from(context.len()).ok()?;
-    ml_dsa!(key.algorithm,
-        P => {
-            let seed = B32::try_from(key.bytes.as_slice()).ok()?;
-            // FIPS 204 algorithm 2: rnd is fresh for the hedged variant and zero otherwise; the
-            // signed bytes are 0 || len(ctx) || ctx || M.
-            let rnd = B32::from(entropy.copied().unwrap_or([0u8; SIGN_ENTROPY]));
-            let signing = ml_dsa::SigningKey::<P>::from_seed(&seed);
-            let prefix = [0u8, context_len];
-            let signature = signing.expanded_key().sign_internal(&[&prefix, context, message], &rnd);
-            Some(signature.encode().to_vec())
-        },
+    if context.len() > 255 {
+        return None;
+    }
+    if let Some(ml_dsa) = &key.ml_dsa {
+        // FIPS 204 algorithm 2: rnd is fresh for the hedged variant and zero otherwise.
+        let rnd = entropy.copied().unwrap_or([0u8; SIGN_ENTROPY]);
+        return match ml_dsa {
+            MlDsaKey::MlDsa44(key) => key.try_sign_with_seed(&rnd, message, context).ok().map(Vec::from),
+            MlDsaKey::MlDsa65(key) => key.try_sign_with_seed(&rnd, message, context).ok().map(Vec::from),
+            MlDsaKey::MlDsa87(key) => key.try_sign_with_seed(&rnd, message, context).ok().map(Vec::from),
+        };
+    }
+    per_set!(key.algorithm,
+        (m, wrap) => None,
         Q => {
             let signing = slh_dsa::SigningKey::<Q>::try_from(key.bytes.as_slice()).ok()?;
             let randomizer = entropy.map(|bytes| &bytes[..SLH_N]);
@@ -119,14 +139,19 @@ pub fn sign(
 }
 
 /// Checks `signature` over `message` under `context`; anything malformed is `false`.
-pub fn verify(algorithm: Algorithm, public_key: &[u8], message: &[u8], context: &[u8], signature: &[u8]) -> bool {
-    ml_dsa!(algorithm,
-        P => {
-            let Ok(public_key) = EncodedVerifyingKey::<P>::try_from(public_key) else { return false };
-            let Ok(signature) = EncodedSignature::<P>::try_from(signature) else { return false };
-            let Some(signature) = ml_dsa::Signature::<P>::decode(&signature) else { return false };
-            context.len() <= 255
-                && ml_dsa::VerifyingKey::<P>::decode(&public_key).verify_with_context(message, context, &signature)
+pub fn verify(
+    algorithm: Algorithm,
+    public_key: &[u8],
+    message: &[u8],
+    context: &[u8],
+    signature: &[u8],
+) -> bool {
+    per_set!(algorithm,
+        (m, wrap) => {
+            let Ok(public_key) = <[u8; m::PK_LEN]>::try_from(public_key) else { return false };
+            let Ok(signature) = <[u8; m::SIG_LEN]>::try_from(signature) else { return false };
+            let Ok(public_key) = m::PublicKey::try_from_bytes(public_key) else { return false };
+            context.len() <= 255 && public_key.verify(message, &signature, context)
         },
         Q => {
             let Ok(public_key) = slh_dsa::VerifyingKey::<Q>::try_from(public_key) else { return false };
@@ -140,20 +165,32 @@ pub fn verify(algorithm: Algorithm, public_key: &[u8], message: &[u8], context: 
 /// (seeds, private keys, randomness) so NIST ACVP vectors can be replayed. Test builds only.
 #[cfg(feature = "p11-kat")]
 pub mod kat {
-    use ml_dsa::ExpandedSigningKeyBytes;
-
     use super::*;
+
+    /// A random number generator that returns the `rnd` of a test vector.
+    struct Given([u8; SIGN_ENTROPY]);
+    impl fips204::RngCore for Given {
+        fn next_u32(&mut self) -> u32 { unimplemented!("the signing code only fills byte slices") }
+
+        fn next_u64(&mut self) -> u64 { unimplemented!("the signing code only fills byte slices") }
+
+        fn fill_bytes(&mut self, out: &mut [u8]) { out.copy_from_slice(&self.0[..out.len()]) }
+
+        fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), fips204::RngError> {
+            self.fill_bytes(out);
+            Ok(())
+        }
+    }
+    impl fips204::CryptoRng for Given {}
 
     /// Derives a key pair from `seed`; returns the encoded public and private key. For ML-DSA
     /// the seed is xi (32 bytes) and the private key is the expanded FIPS 204 encoding; for
     /// SLH-DSA the seed is SK.seed, SK.prf, PK.seed (16 bytes each).
-    #[allow(deprecated)] // ACVP states ML-DSA private keys in the expanded encoding
     pub fn keygen(algorithm: Algorithm, seed: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-        ml_dsa!(algorithm,
-            P => {
-                let key = ml_dsa::SigningKey::<P>::from_seed(&B32::try_from(seed).ok()?);
-                let expanded = key.expanded_key();
-                Some((expanded.verifying_key().encode().to_vec(), expanded.to_expanded().to_vec()))
+        per_set!(algorithm,
+            (m, wrap) => {
+                let (public, private) = m::KG::keygen_from_seed(&<[u8; ML_SEED]>::try_from(seed).ok()?);
+                Some((public.into_bytes().to_vec(), private.into_bytes().to_vec()))
             },
             Q => {
                 if seed.len() != 3 * SLH_N {
@@ -170,7 +207,7 @@ pub mod kat {
 
     /// Signs with a private key given by the caller. `internal` selects ML-DSA.Sign_internal or
     /// slh_sign_internal (no context); empty `randomness` selects the deterministic variant.
-    #[allow(deprecated)]
+    #[allow(deprecated)] // `sign_internal` is the library's hook for exactly these vectors
     pub fn sign(
         algorithm: Algorithm,
         internal: bool,
@@ -179,19 +216,21 @@ pub mod kat {
         context: &[u8],
         message: &[u8],
     ) -> Option<Vec<u8>> {
-        let context_len = u8::try_from(context.len()).ok()?;
-        ml_dsa!(algorithm,
-            P => {
-                let encoded = ExpandedSigningKeyBytes::<P>::try_from(private_key).ok()?;
-                let key = ml_dsa::ExpandedSigningKey::<P>::from_expanded(&encoded);
-                let rnd = if randomness.is_empty() { B32::default() } else { B32::try_from(randomness).ok()? };
-                let prefix = [0u8, context_len];
+        if context.len() > 255 {
+            return None;
+        }
+        per_set!(algorithm,
+            (m, wrap) => {
+                let key = m::PrivateKey::try_from_bytes(<[u8; m::SK_LEN]>::try_from(private_key).ok()?).ok()?;
+                let hedged = !randomness.is_empty();
+                let zero = [0u8; SIGN_ENTROPY];
+                let rnd = if hedged { <[u8; SIGN_ENTROPY]>::try_from(randomness).ok()? } else { zero };
                 let signature = if internal {
-                    key.sign_internal(&[message], &rnd)
+                    key.sign_internal(&mut Given(rnd), message, hedged)
                 } else {
-                    key.sign_internal(&[&prefix, context, message], &rnd)
+                    key.try_sign_with_seed(&rnd, message, context)
                 };
-                Some(signature.encode().to_vec())
+                Some(signature.ok()?.to_vec())
             },
             Q => {
                 let key = slh_dsa::SigningKey::<Q>::try_from(private_key).ok()?;
@@ -210,6 +249,7 @@ pub mod kat {
     }
 
     /// Like [`super::verify`], with a choice of the internal interface (no context).
+    #[allow(deprecated)] // `verify_internal` is the library's hook for exactly these vectors
     pub fn verify(
         algorithm: Algorithm,
         internal: bool,
@@ -221,12 +261,12 @@ pub mod kat {
         if !internal {
             return super::verify(algorithm, public_key, message, context, signature);
         }
-        ml_dsa!(algorithm,
-            P => {
-                let Ok(public_key) = EncodedVerifyingKey::<P>::try_from(public_key) else { return false };
-                let Ok(signature) = EncodedSignature::<P>::try_from(signature) else { return false };
-                let Some(signature) = ml_dsa::Signature::<P>::decode(&signature) else { return false };
-                ml_dsa::VerifyingKey::<P>::decode(&public_key).verify_internal(message, &signature)
+        per_set!(algorithm,
+            (m, wrap) => {
+                let Ok(public_key) = <[u8; m::PK_LEN]>::try_from(public_key) else { return false };
+                let Ok(signature) = <[u8; m::SIG_LEN]>::try_from(signature) else { return false };
+                let Ok(public_key) = m::PublicKey::try_from_bytes(public_key) else { return false };
+                public_key.verify_internal(message, &signature)
             },
             Q => {
                 let Ok(public_key) = slh_dsa::VerifyingKey::<Q>::try_from(public_key) else { return false };

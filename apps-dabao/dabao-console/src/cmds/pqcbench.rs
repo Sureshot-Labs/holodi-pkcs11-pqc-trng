@@ -84,8 +84,8 @@ struct Outcome {
 }
 
 /// One key pair, then `runs` times: a fresh random message, a hedged signature with an empty
-/// context, and its verification. Signing is timed as the token service does it, so for ML-DSA
-/// it includes expanding the private key from its seed.
+/// context, and its verification. Signing is timed as the token service does it: the ML-DSA
+/// private key is already expanded from its seed.
 fn bench(algorithm: Algorithm, runs: u32) -> Result<Outcome, xous::Error> {
     let trng = Trng::new(&xous_names::XousNames::new()?)?;
     let start = Instant::now();

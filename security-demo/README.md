@@ -54,8 +54,8 @@ None of the third-party tools is modified by us, except the SLH-DSA crate as not
 | Python | 3.14 | Nix shell | runs the demo and capture scripts, which use the standard library only |
 | hidapi | 0.15.0, Rust crate 2.6.7 | Nix shell, crates.io | library for USB HID devices; the provider reaches the token through it |
 | `cryptoki-sys` | 0.5.0 | crates.io | Rust declarations of the PKCS #11 v3.2 types and constants, used by the provider |
-| `fips204`, `fips205` | 0.5.0 | crates.io | ML-DSA and SLH-DSA in Rust; used only by the provider's software mock (`HOLODI_PKCS11_BACKEND=soft`), never with a board |
-| `ml-dsa` | 0.1.2 | crates.io | RustCrypto's ML-DSA; the implementation that runs on the chip |
+| `fips204` | 0.5.2, one line modified | `../libs/fips204` | ML-DSA in Rust; the implementation that runs on the chip. Our change: one type annotation in a debug assertion, without which it does not build for the Xous target (`../libs/fips204/README.md`) |
+| `fips204`, `fips205` | 0.5.2, 0.5.0 | crates.io | ML-DSA and SLH-DSA in Rust, unmodified; used only by the provider's software mock (`HOLODI_PKCS11_BACKEND=soft`), never with a board |
 | `slh-dsa` | 0.2.0-rc.5, modified | `../bao1x-boot/slh-dsa-bao1x` | RustCrypto's SLH-DSA as carried in the Xous tree; the implementation that runs on the chip. Our change: its SHA-256 can be replaced (`ext-sha256`), which is how it runs on the chip's hash engine |
 | Xous | xous-core `99bbfcc15` | this tree | the operating system on the chip; the token service and console commands are our additions to its `dabao-console` app |
 | NIST `SP800-90B_EntropyAssessment` | commit `87c104d` | built separately | NIST's entropy assessment tool (`ea_non_iid`, `ea_iid`, `ea_restart`); see [Repeating the SP 800-90B assessment](#repeating-the-sp-800-90b-assessment). Not in the Nix shell |
@@ -239,13 +239,17 @@ Recorded timing on the chip over many runs (`results/pqcbench.txt` for ML-DSA,
 
 | Parameter set | Runs | Failures | Sign mean | Sign min / max | Verify mean | Verify min / max | Signature |
 |---|---|---|---|---|---|---|---|
-| ML-DSA-44 | 1000 | 0 | 74.8 ms | 36 / 362 ms | 16.0 ms | 15 / 17 ms | 2420 bytes |
-| ML-DSA-65 | 1000 | 0 | 118.7 ms | 55 / 512 ms | 26.3 ms | 26 / 27 ms | 3309 bytes |
-| ML-DSA-87 | 1000 | 0 | 156.5 ms | 84 / 668 ms | 43.2 ms | 43 / 44 ms | 4627 bytes |
+| ML-DSA-44 | 1000 | 0 | 52.2 ms | 21 / 262 ms | 15.7 ms | 15 / 16 ms | 2420 bytes |
+| ML-DSA-65 | 1000 | 0 | 82.7 ms | 32 / 399 ms | 25.8 ms | 25 / 26 ms | 3309 bytes |
+| ML-DSA-87 | 1000 | 0 | 101.2 ms | 53 / 475 ms | 43.2 ms | 43 / 44 ms | 4627 bytes |
 | SLH-DSA-SHA2-128f | 1000 | 0 | 1660.7 ms | 1659 / 1663 ms | 102.2 ms | 93 / 109 ms | 17088 bytes |
 | SLH-DSA-SHA2-128s | 100 | 0 | 34540.1 ms | 34538 / 34541 ms | 35.3 ms | 32 / 39 ms | 7856 bytes |
 
-Key generation, one measurement each: 27 ms, 43 ms, 69 ms, 72 ms, 4538 ms.
+Key generation, one measurement each: 20 ms, 34 ms, 53 ms, 72 ms, 4538 ms.
+
+The ML-DSA rows were measured on 2026-12-24 on one board with the `fips204` 0.5.2 library. The
+token keeps each ML-DSA private key expanded in RAM, so signing does not expand it from its seed
+again; verification includes decoding the public key.
 
 The SLH-DSA rows are with SHA-256 on the hash engine: 112,934,088 blocks went through it in the
 1000 runs of SLH-DSA-SHA2-128f. With SHA-256 in software the same sets signed in 2441.0 ms and
@@ -322,13 +326,13 @@ includes the USB transfer; both run on the chip:
 
 | Parameter set | Runs | Failures | Sign mean | Sign min / max | Verify mean | Verify min / max |
 |---|---|---|---|---|---|---|
-| ML-DSA-44 | 1000 | 0 | 314.1 ms | 273 / 577 ms | 142.0 ms | 141 / 143 ms |
-| ML-DSA-65 | 1000 | 0 | 448.9 ms | 383 / 807 ms | 202.0 ms | 201 / 202 ms |
-| ML-DSA-87 | 1000 | 0 | 610.3 ms | 539 / 1101 ms | 282.2 ms | 281 / 318 ms |
+| ML-DSA-44 | 1000 | 0 | 292.8 ms | 259 / 587 ms | 140.0 ms | 139 / 146 ms |
+| ML-DSA-65 | 1000 | 0 | 411.4 ms | 361 / 741 ms | 202.1 ms | 201 / 206 ms |
+| ML-DSA-87 | 1000 | 0 | 557.7 ms | 507 / 1001 ms | 282.1 ms | 281 / 288 ms |
 | SLH-DSA-SHA2-128f | 200 | 0 | 3346.4 ms | 3341 / 3356 ms | 669.5 ms | 662 / 677 ms |
 | SLH-DSA-SHA2-128s | 20 | 0 | 35314.0 ms | 35308 / 35320 ms | 298.1 ms | 293 / 302 ms |
 
-Subtracting the on-chip times of Part 2 leaves about 0.24 to 0.45 s per ML-DSA signature and
+Subtracting the on-chip times of Part 2 leaves about 0.24 to 0.46 s per ML-DSA signature and
 1.7 s per SLH-DSA-SHA2-128f signature for USB and host; see the 6 ms pause under [Limits](#limits).
 
 `pkcs11-tool` prints the two key-pair generation mechanisms as `mechtype-0x1C` and

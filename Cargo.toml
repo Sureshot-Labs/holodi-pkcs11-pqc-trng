@@ -99,6 +99,7 @@ members = [
   "libs/bio-lib",
   "libs/blitstr2",
   "libs/chat",
+  "libs/fips204",
   "libs/flatipc",
   "libs/flatipc-derive",
   "libs/perflib",
